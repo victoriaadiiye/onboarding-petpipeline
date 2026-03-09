@@ -1,0 +1,141 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-init
+data:
+  init.sql: |
+    -- Per-species tables
+    CREATE TABLE IF NOT EXISTS pets_cat (
+        id          UUID DEFAULT generateUUIDv4(),
+        name        String,
+        species     LowCardinality(String),
+        breed       String,
+        age         UInt8,
+        weight_kg   Float32,
+        ingested_at DateTime DEFAULT now()
+    ) ENGINE = MergeTree()
+    ORDER BY (species, ingested_at);
+
+    CREATE TABLE IF NOT EXISTS pets_dog (
+        id          UUID DEFAULT generateUUIDv4(),
+        name        String,
+        species     LowCardinality(String),
+        breed       String,
+        age         UInt8,
+        weight_kg   Float32,
+        ingested_at DateTime DEFAULT now()
+    ) ENGINE = MergeTree()
+    ORDER BY (species, ingested_at);
+
+    CREATE TABLE IF NOT EXISTS pets_hamster (
+        id          UUID DEFAULT generateUUIDv4(),
+        name        String,
+        species     LowCardinality(String),
+        breed       String,
+        age         UInt8,
+        weight_kg   Float32,
+        ingested_at DateTime DEFAULT now()
+    ) ENGINE = MergeTree()
+    ORDER BY (species, ingested_at);
+
+    CREATE TABLE IF NOT EXISTS pets_rabbit (
+        id          UUID DEFAULT generateUUIDv4(),
+        name        String,
+        species     LowCardinality(String),
+        breed       String,
+        age         UInt8,
+        weight_kg   Float32,
+        ingested_at DateTime DEFAULT now()
+    ) ENGINE = MergeTree()
+    ORDER BY (species, ingested_at);
+
+    CREATE TABLE IF NOT EXISTS pets_parrot (
+        id          UUID DEFAULT generateUUIDv4(),
+        name        String,
+        species     LowCardinality(String),
+        breed       String,
+        age         UInt8,
+        weight_kg   Float32,
+        ingested_at DateTime DEFAULT now()
+    ) ENGINE = MergeTree()
+    ORDER BY (species, ingested_at);
+
+    CREATE TABLE IF NOT EXISTS pets_other (
+        id          UUID DEFAULT generateUUIDv4(),
+        name        String,
+        species     LowCardinality(String),
+        breed       String,
+        age         UInt8,
+        weight_kg   Float32,
+        ingested_at DateTime DEFAULT now()
+    ) ENGINE = MergeTree()
+    ORDER BY (species, ingested_at);
+
+    -- Unified view across all species tables
+    CREATE TABLE IF NOT EXISTS pets_all AS pets_cat
+    ENGINE = Merge(currentDatabase(), '^pets_(cat|dog|hamster|rabbit|parrot|other)$');
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clickhouse
+  labels:
+    app: clickhouse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: clickhouse
+  template:
+    metadata:
+      labels:
+        app: clickhouse
+    spec:
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24-alpine
+          ports:
+            - containerPort: 8123
+              name: http
+            - containerPort: 9000
+              name: native
+          volumeMounts:
+            - name: init-sql
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["clickhouse-client", "--query", "SELECT 1"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["clickhouse-client", "--query", "SELECT 1"]
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              memory: 256Mi
+              cpu: 100m
+            limits:
+              memory: 1Gi
+              cpu: 500m
+      volumes:
+        - name: init-sql
+          configMap:
+            name: clickhouse-init
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse
+spec:
+  selector:
+    app: clickhouse
+  ports:
+    - name: http
+      port: 8123
+      targetPort: 8123
+    - name: native
+      port: 9000
+      targetPort: 9000

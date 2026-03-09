@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consumer
+  labels:
+    app: consumer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: consumer
+  template:
+    metadata:
+      labels:
+        app: consumer
+    spec:
+      initContainers:
+        - name: wait-nats
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z nats 4222; do echo waiting for nats; sleep 2; done"]
+        - name: wait-clickhouse
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z clickhouse 9000; do echo waiting for clickhouse; sleep 2; done"]
+      containers:
+        - name: consumer
+          image: onboarding-consumer:latest
+          imagePullPolicy: Never
+          env:
+            - name: NATS_URL
+              value: "nats://nats:4222"
+            - name: CLICKHOUSE_ADDR
+              value: "clickhouse:9000"
+          resources:
+            requests:
+              memory: 32Mi
+              cpu: 50m
+            limits:
+              memory: 128Mi
+              cpu: 200m
