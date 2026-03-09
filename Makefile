@@ -3,6 +3,7 @@
 build:
 	go build ./cmd/ingest
 	go build ./cmd/consumer
+	go build ./cmd/loadgen
 
 test:
 	go test -race ./...
@@ -21,4 +22,4 @@ logs:
 
 clean:
 	go clean
-	rm -f ingest consumer
+	rm -f ingest consumer loadgen

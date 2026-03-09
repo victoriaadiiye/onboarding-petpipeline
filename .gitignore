@@ -6,3 +6,4 @@ vendor/
 .env*
 /ingest
 /consumer
+/loadgen
