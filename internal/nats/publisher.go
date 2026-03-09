@@ -23,7 +23,8 @@ func (p *Publisher) Publish(ctx context.Context, pe pet.Pet) error {
 		return fmt.Errorf("marshal pet: %w", err)
 	}
 
-	if _, err := p.js.Publish(ctx, "pets.ingested", data); err != nil {
+	subject := "pets." + pet.NormalizeSpecies(pe.Species)
+	if _, err := p.js.Publish(ctx, subject, data); err != nil {
 		return fmt.Errorf("publish to NATS: %w", err)
 	}
 
@@ -33,7 +34,7 @@ func (p *Publisher) Publish(ctx context.Context, pe pet.Pet) error {
 func EnsureStream(ctx context.Context, js jetstream.JetStream) error {
 	_, err := js.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
 		Name:     "PETS",
-		Subjects: []string{"pets.ingested"},
+		Subjects: []string{"pets.*"},
 	})
 	if err != nil {
 		return fmt.Errorf("ensure PETS stream: %w", err)

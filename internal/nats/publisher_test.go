@@ -49,7 +49,7 @@ func startTestServer(t *testing.T) (*natsserver.Server, jetstream.JetStream) {
 	return srv, js
 }
 
-func TestPublish(t *testing.T) {
+func TestPublishRoutesbySpecies(t *testing.T) {
 	_, js := startTestServer(t)
 	ctx := context.Background()
 
@@ -59,38 +59,56 @@ func TestPublish(t *testing.T) {
 
 	pub := natsclient.NewPublisher(js)
 
-	p := pet.Pet{
-		ID:       "test-id-123",
-		Name:     "Biscuit",
-		Species:  "cat",
-		Breed:    "tabby",
-		Age:      4,
-		WeightKg: 5.2,
+	tests := map[string]struct {
+		pet         pet.Pet
+		wantSubject string
+	}{
+		"known species cat": {
+			pet:         pet.Pet{ID: "1", Name: "Biscuit", Species: "cat", Breed: "tabby", Age: 4, WeightKg: 5.2},
+			wantSubject: "pets.cat",
+		},
+		"known species dog": {
+			pet:         pet.Pet{ID: "2", Name: "Buddy", Species: "dog", Breed: "labrador", Age: 3, WeightKg: 25.0},
+			wantSubject: "pets.dog",
+		},
+		"unknown species routes to other": {
+			pet:         pet.Pet{ID: "3", Name: "Slinky", Species: "snake", Breed: "corn snake", Age: 2, WeightKg: 0.5},
+			wantSubject: "pets.other",
+		},
 	}
 
-	if err := pub.Publish(ctx, p); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := pub.Publish(ctx, tc.pet); err != nil {
+				t.Fatalf("publish: %v", err)
+			}
 
-	cons, err := js.CreateConsumer(ctx, "PETS", jetstream.ConsumerConfig{
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-	})
-	if err != nil {
-		t.Fatalf("create consumer: %v", err)
-	}
+			cons, err := js.CreateConsumer(ctx, "PETS", jetstream.ConsumerConfig{
+				DeliverPolicy: jetstream.DeliverLastPolicy,
+				FilterSubject: tc.wantSubject,
+			})
+			if err != nil {
+				t.Fatalf("create consumer: %v", err)
+			}
 
-	msg, err := cons.Next()
-	if err != nil {
-		t.Fatalf("next message: %v", err)
-	}
+			msg, err := cons.Next()
+			if err != nil {
+				t.Fatalf("next message: %v", err)
+			}
 
-	var got pet.Pet
-	if err := json.Unmarshal(msg.Data(), &got); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
+			if msg.Subject() != tc.wantSubject {
+				t.Errorf("subject = %q, want %q", msg.Subject(), tc.wantSubject)
+			}
 
-	if diff := cmp.Diff(p, got, cmpopts.IgnoreFields(pet.Pet{}, "IngestedAt")); diff != "" {
-		t.Errorf("published pet mismatch (-want +got):\n%s", diff)
+			var got pet.Pet
+			if err := json.Unmarshal(msg.Data(), &got); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+
+			if diff := cmp.Diff(tc.pet, got, cmpopts.IgnoreFields(pet.Pet{}, "IngestedAt")); diff != "" {
+				t.Errorf("published pet mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -105,5 +123,15 @@ func TestEnsureStream(t *testing.T) {
 	// Idempotent
 	if err := natsclient.EnsureStream(ctx, js); err != nil {
 		t.Fatalf("second call: %v", err)
+	}
+
+	// Verify wildcard subjects
+	stream, err := js.Stream(ctx, "PETS")
+	if err != nil {
+		t.Fatalf("get stream: %v", err)
+	}
+	info := stream.CachedInfo()
+	if len(info.Config.Subjects) != 1 || info.Config.Subjects[0] != "pets.*" {
+		t.Errorf("subjects = %v, want [pets.*]", info.Config.Subjects)
 	}
 }

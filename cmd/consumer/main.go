@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
@@ -14,6 +15,7 @@ import (
 	chrepo "github.com/vuifhaolain/onboarding/internal/clickhouse"
 	"github.com/vuifhaolain/onboarding/internal/consumer"
 	natspub "github.com/vuifhaolain/onboarding/internal/nats"
+	"github.com/vuifhaolain/onboarding/internal/pet"
 )
 
 func main() {
@@ -54,28 +56,38 @@ func main() {
 	}
 	defer conn.Close()
 
-	// Create consumer
 	repo := chrepo.NewRepository(conn)
-	cons := consumer.NewConsumer(repo, logger)
 
-	// Subscribe with durable consumer
-	jsCons, err := js.CreateOrUpdateConsumer(ctx, "PETS", jetstream.ConsumerConfig{
-		Durable:   "pet-persister",
-		AckPolicy: jetstream.AckExplicitPolicy,
-	})
-	if err != nil {
-		logger.Error("create consumer", "error", err)
-		os.Exit(1)
+	// Create one durable consumer per species
+	var wg sync.WaitGroup
+	for _, species := range pet.AllSpecies() {
+		durableName := "pet-" + species
+		filterSubject := "pets." + species
+
+		jsCons, err := js.CreateOrUpdateConsumer(ctx, "PETS", jetstream.ConsumerConfig{
+			Durable:       durableName,
+			AckPolicy:     jetstream.AckExplicitPolicy,
+			FilterSubject: filterSubject,
+		})
+		if err != nil {
+			logger.Error("create consumer", "species", species, "error", err)
+			os.Exit(1)
+		}
+
+		cons := consumer.NewConsumer(repo, logger)
+		logger.Info("consumer starting", "species", species, "durable", durableName, "subject", filterSubject)
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := cons.Run(ctx, jsCons); err != nil {
+				logger.Error("consumer run", "species", species, "error", err)
+			}
+		}()
 	}
 
-	logger.Info("consumer starting", "stream", "PETS", "consumer", "pet-persister")
-
-	if err := cons.Run(ctx, jsCons); err != nil {
-		logger.Error("consumer run", "error", err)
-		os.Exit(1)
-	}
-
-	logger.Info("consumer stopped")
+	wg.Wait()
+	logger.Info("all consumers stopped")
 }
 
 func envOr(key, fallback string) string {
