@@ -1,0 +1,55 @@
+services:
+  nats:
+    image: nats:2-alpine
+    command: ["--jetstream", "--store_dir=/data", "-m", "8222"]
+    ports:
+      - "4322:4222"
+      - "8322:8222"
+    healthcheck:
+      test: ["CMD", "sh", "-c", "wget -qO- http://localhost:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    ports:
+      - "8223:8123"
+      - "9100:9000"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  ingest:
+    build:
+      context: .
+      target: ingest
+    ports:
+      - "8180:8080"
+    environment:
+      - NATS_URL=nats://nats:4222
+      - CLICKHOUSE_ADDR=clickhouse:9000
+    depends_on:
+      nats:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  consumer:
+    build:
+      context: .
+      target: consumer
+    environment:
+      - NATS_URL=nats://nats:4222
+      - CLICKHOUSE_ADDR=clickhouse:9000
+    depends_on:
+      nats:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy

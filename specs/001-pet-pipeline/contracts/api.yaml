@@ -1,0 +1,347 @@
+openapi: "3.0.3"
+
+info:
+  title: Pet Pipeline API
+  description: |
+    HTTP API for the Pet Pipeline ingestion and query service.
+    Accepts pet records via POST, publishes them to NATS JetStream for
+    asynchronous persistence into ClickHouse, and exposes query endpoints
+    for retrieval.
+  version: "1.0.0"
+  contact:
+    name: Pet Pipeline Team
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+paths:
+  /ingest:
+    post:
+      summary: Ingest a pet record
+      description: |
+        Validates the pet payload, assigns a UUID, publishes the record to
+        NATS JetStream, and returns the pet with its assigned ID.
+        The record is persisted asynchronously by the consumer.
+      operationId: ingestPet
+      tags:
+        - Ingestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PetInput"
+            examples:
+              cat:
+                summary: A cat named Biscuit
+                value:
+                  name: "Biscuit"
+                  species: "cat"
+                  breed: "tabby"
+                  age: 4
+                  weight_kg: 5.2
+              minimal:
+                summary: Minimal required fields only
+                value:
+                  name: "Unknown"
+                  species: "dog"
+      responses:
+        "201":
+          description: Pet record accepted and published to the message queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PetIngested"
+              examples:
+                cat:
+                  summary: Ingested cat
+                  value:
+                    id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    name: "Biscuit"
+                    species: "cat"
+                    breed: "tabby"
+                    age: 4
+                    weight_kg: 5.2
+        "400":
+          description: Invalid or incomplete payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                missing_fields:
+                  summary: Missing required fields
+                  value:
+                    error: "name is required; species is required"
+                empty_name:
+                  summary: Empty name
+                  value:
+                    error: "name is required"
+        "500":
+          description: Internal server error (e.g., message queue unavailable)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                nats_down:
+                  summary: NATS unavailable
+                  value:
+                    error: "failed to publish message"
+
+  /pets:
+    get:
+      summary: List pet records
+      description: |
+        Returns pet records ordered by ingestion time descending (most recent first).
+        Supports optional filtering by species and limiting the number of results.
+      operationId: listPets
+      tags:
+        - Query
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: |
+            Maximum number of records to return. Defaults to 50.
+            Values less than or equal to zero are treated as the default (50).
+          schema:
+            type: integer
+            format: int32
+            default: 50
+            minimum: 1
+            maximum: 1000
+          example: 10
+        - name: species
+          in: query
+          required: false
+          description: |
+            Filter by species. When provided, only pets matching this species
+            are returned. Case-sensitive exact match.
+          schema:
+            type: string
+          example: "cat"
+      responses:
+        "200":
+          description: List of pet records (may be empty)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Pet"
+              examples:
+                multiple_pets:
+                  summary: Multiple pets
+                  value:
+                    - id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                      name: "Biscuit"
+                      species: "cat"
+                      breed: "tabby"
+                      age: 4
+                      weight_kg: 5.2
+                      ingested_at: "2026-03-09T14:30:00Z"
+                    - id: "b2c3d4e5-f6a7-8901-bcde-f12345678901"
+                      name: "Rex"
+                      species: "dog"
+                      breed: "labrador"
+                      age: 7
+                      weight_kg: 30.5
+                      ingested_at: "2026-03-09T14:29:00Z"
+                empty:
+                  summary: No pets found
+                  value: []
+
+  /pets/{id}:
+    get:
+      summary: Get a pet record by ID
+      description: |
+        Returns a single pet record identified by its UUID.
+        Returns 404 if no pet with the given ID exists.
+      operationId: getPetByID
+      tags:
+        - Query
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID of the pet record
+          schema:
+            type: string
+            format: uuid
+          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+      responses:
+        "200":
+          description: The pet record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+              examples:
+                found:
+                  summary: Pet found
+                  value:
+                    id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+                    name: "Biscuit"
+                    species: "cat"
+                    breed: "tabby"
+                    age: 4
+                    weight_kg: 5.2
+                    ingested_at: "2026-03-09T14:30:00Z"
+        "404":
+          description: Pet not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                not_found:
+                  summary: Non-existent ID
+                  value:
+                    error: "pet not found"
+
+components:
+  schemas:
+    PetInput:
+      type: object
+      description: Input payload for ingesting a new pet record
+      required:
+        - name
+        - species
+      properties:
+        name:
+          type: string
+          description: Pet's name (required, must be non-empty)
+          minLength: 1
+          example: "Biscuit"
+        species:
+          type: string
+          description: Pet's species (required, must be non-empty, e.g., cat, dog, hamster)
+          minLength: 1
+          example: "cat"
+        breed:
+          type: string
+          description: Pet's breed (optional, defaults to empty string)
+          default: ""
+          example: "tabby"
+        age:
+          type: integer
+          format: uint8
+          description: Pet's age in years (optional, defaults to 0)
+          minimum: 0
+          maximum: 255
+          default: 0
+          example: 4
+        weight_kg:
+          type: number
+          format: float
+          description: Pet's weight in kilograms (optional, defaults to 0.0, must not be negative)
+          minimum: 0
+          default: 0.0
+          example: 5.2
+
+    PetIngested:
+      type: object
+      description: |
+        Response returned after successful ingestion. Contains the pet data
+        with the system-assigned UUID. Does not include ingested_at because
+        the record has not yet been persisted to ClickHouse.
+      required:
+        - id
+        - name
+        - species
+        - breed
+        - age
+        - weight_kg
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: System-assigned unique identifier
+          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        name:
+          type: string
+          example: "Biscuit"
+        species:
+          type: string
+          example: "cat"
+        breed:
+          type: string
+          example: "tabby"
+        age:
+          type: integer
+          format: uint8
+          minimum: 0
+          maximum: 255
+          example: 4
+        weight_kg:
+          type: number
+          format: float
+          minimum: 0
+          example: 5.2
+
+    Pet:
+      type: object
+      description: A complete pet record as stored in ClickHouse
+      required:
+        - id
+        - name
+        - species
+        - breed
+        - age
+        - weight_kg
+        - ingested_at
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Unique identifier (UUID v4)
+          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        name:
+          type: string
+          description: Pet's name
+          example: "Biscuit"
+        species:
+          type: string
+          description: Pet's species
+          example: "cat"
+        breed:
+          type: string
+          description: Pet's breed
+          example: "tabby"
+        age:
+          type: integer
+          format: uint8
+          description: Pet's age in years
+          minimum: 0
+          maximum: 255
+          example: 4
+        weight_kg:
+          type: number
+          format: float
+          description: Pet's weight in kilograms
+          minimum: 0
+          example: 5.2
+        ingested_at:
+          type: string
+          format: date-time
+          description: Timestamp when the record was persisted to ClickHouse
+          example: "2026-03-09T14:30:00Z"
+
+    Error:
+      type: object
+      description: Standard error response
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Human-readable error message
+          example: "name is required"
+
+tags:
+  - name: Ingestion
+    description: Endpoints for ingesting pet records into the pipeline
+  - name: Query
+    description: Endpoints for querying pet records from the data store

@@ -1,0 +1,8 @@
+*.exe
+*.test
+*.out
+vendor/
+.DS_Store
+.env*
+/ingest
+/consumer
